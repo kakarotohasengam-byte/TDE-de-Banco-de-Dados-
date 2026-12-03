@@ -1,0 +1,590 @@
+-- =====================================================================
+-- Projeto : Livraria Online - Banco de Dados COMPLETO (arquivo único)
+-- Autor original : William Nunes Brandão
+-- Curso   : Sistemas de Informação - CEST
+-- Arquivo : livraria_completo.sql
+-- Conteúdo: 01_schema + 02_seed + 03_views + 04_functions_procedures
+--           + 05_triggers + 06_dados_pedidos + verificação final
+-- Requer  : MySQL 8.0.16+ (CHECK constraints aplicadas a partir daí)
+-- ATENÇÃO : recria o banco "livraria" do zero (DROP DATABASE).
+--           NÃO inclua o 08_testes_integridade.sql aqui - ele DEVE falhar.
+--           Rode o 07 e o 08 separadamente, depois que este arquivo passar.
+-- Ordem de execução: execute este arquivo UMA vez, do início ao fim.
+-- =====================================================================
+
+-- ---------------------------------------------------------------------
+-- ETAPA 1 - SCHEMA (DDL, PK, FK, CHECK, índices) - original 01_schema.sql
+-- ---------------------------------------------------------------------
+-- =====================================================================
+-- Projeto : Livraria Online - Banco de Dados MySQL + Backend Python
+-- Autor   : William Nunes Brandão
+-- Curso   : Sistemas de Informação - CEST
+-- Arquivo : 01_schema.sql  (DDL, restrições de integridade e índices)
+-- Requer  : MySQL 8.0.16+ (CHECK constraints são aplicadas a partir daí)
+-- ATENÇÃO : recria o banco "livraria" do zero (DROP DATABASE).
+-- =====================================================================
+
+DROP DATABASE IF EXISTS livraria;
+CREATE DATABASE livraria CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+USE livraria;
+
+CREATE TABLE categorias (
+    id    INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    nome  VARCHAR(60)  NOT NULL,
+    CONSTRAINT pk_categorias PRIMARY KEY (id),
+    CONSTRAINT uq_categorias_nome UNIQUE (nome)
+) ENGINE=InnoDB;
+
+CREATE TABLE autores (
+    id    INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    nome  VARCHAR(100) NOT NULL,
+    CONSTRAINT pk_autores PRIMARY KEY (id),
+    CONSTRAINT uq_autores_nome UNIQUE (nome)
+) ENGINE=InnoDB;
+
+CREATE TABLE livros (
+    id            INT UNSIGNED  NOT NULL AUTO_INCREMENT,
+    isbn          CHAR(13)      NOT NULL,
+    titulo        VARCHAR(150)  NOT NULL,
+    categoria_id  INT UNSIGNED  NOT NULL,
+    preco         DECIMAL(10,2) NOT NULL,
+    estoque       INT           NOT NULL DEFAULT 0,
+    ativo         BOOLEAN       NOT NULL DEFAULT TRUE,
+    criado_em     DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT pk_livros PRIMARY KEY (id),
+    CONSTRAINT uq_livros_isbn UNIQUE (isbn),
+    CONSTRAINT fk_livros_categoria FOREIGN KEY (categoria_id)
+        REFERENCES categorias (id) ON UPDATE CASCADE ON DELETE RESTRICT,
+    CONSTRAINT ck_livros_preco   CHECK (preco > 0),
+    CONSTRAINT ck_livros_estoque CHECK (estoque >= 0),
+    CONSTRAINT ck_livros_isbn    CHECK (isbn REGEXP '^[0-9]{13}$')
+) ENGINE=InnoDB;
+
+-- Relacionamento N:N entre livros e autores
+CREATE TABLE livros_autores (
+    livro_id  INT UNSIGNED NOT NULL,
+    autor_id  INT UNSIGNED NOT NULL,
+    CONSTRAINT pk_livros_autores PRIMARY KEY (livro_id, autor_id),
+    CONSTRAINT fk_la_livro FOREIGN KEY (livro_id)
+        REFERENCES livros (id) ON UPDATE CASCADE ON DELETE CASCADE,
+    CONSTRAINT fk_la_autor FOREIGN KEY (autor_id)
+        REFERENCES autores (id) ON UPDATE CASCADE ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE clientes (
+    id         INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    nome       VARCHAR(100) NOT NULL,
+    email      VARCHAR(120) NOT NULL,
+    cpf        CHAR(11)     NOT NULL,
+    cidade     VARCHAR(80)  NULL,
+    criado_em  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT pk_clientes PRIMARY KEY (id),
+    CONSTRAINT uq_clientes_email UNIQUE (email),
+    CONSTRAINT uq_clientes_cpf   UNIQUE (cpf),
+    CONSTRAINT ck_clientes_email CHECK (email LIKE '%_@_%._%'),
+    CONSTRAINT ck_clientes_cpf   CHECK (cpf REGEXP '^[0-9]{11}$')
+) ENGINE=InnoDB;
+
+CREATE TABLE pedidos (
+    id           INT UNSIGNED  NOT NULL AUTO_INCREMENT,
+    cliente_id   INT UNSIGNED  NOT NULL,
+    data_pedido  DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    status       ENUM('ABERTO','PAGO','CANCELADO') NOT NULL DEFAULT 'ABERTO',
+    total        DECIMAL(12,2) NOT NULL DEFAULT 0,
+    CONSTRAINT pk_pedidos PRIMARY KEY (id),
+    CONSTRAINT fk_pedidos_cliente FOREIGN KEY (cliente_id)
+        REFERENCES clientes (id) ON UPDATE CASCADE ON DELETE RESTRICT,
+    CONSTRAINT ck_pedidos_total CHECK (total >= 0)
+) ENGINE=InnoDB;
+
+CREATE TABLE itens_pedido (
+    id              INT UNSIGNED  NOT NULL AUTO_INCREMENT,
+    pedido_id       INT UNSIGNED  NOT NULL,
+    livro_id        INT UNSIGNED  NOT NULL,
+    quantidade      INT           NOT NULL,
+    preco_unitario  DECIMAL(10,2) NOT NULL,
+    CONSTRAINT pk_itens_pedido PRIMARY KEY (id),
+    CONSTRAINT uq_item_pedido_livro UNIQUE (pedido_id, livro_id),
+    CONSTRAINT fk_itens_pedido FOREIGN KEY (pedido_id)
+        REFERENCES pedidos (id) ON UPDATE CASCADE ON DELETE CASCADE,
+    CONSTRAINT fk_itens_livro FOREIGN KEY (livro_id)
+        REFERENCES livros (id) ON UPDATE CASCADE ON DELETE RESTRICT,
+    CONSTRAINT ck_itens_qtd   CHECK (quantidade > 0),
+    CONSTRAINT ck_itens_preco CHECK (preco_unitario > 0)
+) ENGINE=InnoDB;
+
+-- Auditoria (alimentada por triggers)
+CREATE TABLE log_estoque (
+    id                   INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    livro_id             INT UNSIGNED NOT NULL,
+    quantidade_anterior  INT          NOT NULL,
+    quantidade_nova      INT          NOT NULL,
+    data_registro        DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT pk_log_estoque PRIMARY KEY (id),
+    CONSTRAINT fk_log_estoque_livro FOREIGN KEY (livro_id)
+        REFERENCES livros (id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE log_precos (
+    id             INT UNSIGNED  NOT NULL AUTO_INCREMENT,
+    livro_id       INT UNSIGNED  NOT NULL,
+    preco_antigo   DECIMAL(10,2) NOT NULL,
+    preco_novo     DECIMAL(10,2) NOT NULL,
+    data_registro  DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT pk_log_precos PRIMARY KEY (id),
+    CONSTRAINT fk_log_precos_livro FOREIGN KEY (livro_id)
+        REFERENCES livros (id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- Índices para consultas otimizadas (além dos criados por PK/UNIQUE/FK)
+CREATE INDEX idx_pedidos_cliente_data ON pedidos (cliente_id, data_pedido);
+CREATE INDEX idx_pedidos_status_data  ON pedidos (status, data_pedido);
+CREATE INDEX idx_livros_titulo        ON livros (titulo);
+CREATE INDEX idx_itens_livro          ON itens_pedido (livro_id);
+
+
+-- ---------------------------------------------------------------------
+-- ETAPA 2 - SEED (dados básicos) - original 02_seed.sql
+-- ---------------------------------------------------------------------
+-- =====================================================================
+-- Autor: William Nunes Brandão | 02_seed.sql - dados básicos de exemplo
+-- =====================================================================
+USE livraria;
+
+INSERT INTO categorias (nome) VALUES
+ ('Tecnologia'), ('Ficção'), ('Romance'), ('Negócios'), ('História');
+
+INSERT INTO autores (nome) VALUES
+ ('Robert C. Martin'), ('Andrew Hunt'), ('David Thomas'),
+ ('Machado de Assis'), ('Clarice Lispector'), ('George Orwell'),
+ ('Yuval Noah Harari'), ('Eric Ries'), ('Martin Fowler');
+
+INSERT INTO livros (isbn, titulo, categoria_id, preco, estoque) VALUES
+ ('9780132350884', 'Clean Code',                        1, 129.90, 20),
+ ('9780135957059', 'The Pragmatic Programmer',          1, 149.90, 15),
+ ('9780134757599', 'Refactoring',                       1, 159.90, 10),
+ ('9788535911664', 'Dom Casmurro',                      3,  39.90, 40),
+ ('9788532530787', 'A Hora da Estrela',                 3,  34.90, 25),
+ ('9780451524935', '1984',                              2,  44.90, 30),
+ ('9788525432186', 'Memórias Póstumas de Brás Cubas',   3,  36.90, 18),
+ ('9788535933925', 'Sapiens',                           5,  59.90, 22),
+ ('9788580575156', 'A Startup Enxuta',                  4,  54.90, 12);
+
+INSERT INTO livros_autores (livro_id, autor_id) VALUES
+ (1,1), (2,2), (2,3), (3,9), (4,4), (5,5), (6,6), (7,4), (8,7), (9,8);
+
+INSERT INTO clientes (nome, email, cpf, cidade) VALUES
+ ('Ana Beatriz Lima',     'ana.lima@email.com',      '11111111111', 'Coroatá'),
+ ('Carlos Eduardo Silva', 'carlos.silva@email.com',  '22222222222', 'Caxias'),
+ ('Mariana Souza',        'mariana.souza@email.com', '33333333333', 'São Luís'),
+ ('João Pedro Alves',     'joao.alves@email.com',    '44444444444', 'Coroatá'),
+ ('Fernanda Costa',       'fernanda.costa@email.com','55555555555', 'Teresina'),
+ ('Wenderson Thiago Frazão Silveira', 'wenderson.silveira@email.com', '66666666666', 'São Luís');
+
+
+-- ---------------------------------------------------------------------
+-- ETAPA 3 - VIEWS - original 03_views.sql
+-- ---------------------------------------------------------------------
+-- =====================================================================
+-- Autor: William Nunes Brandão | 03_views.sql - Visões (Views)
+-- =====================================================================
+USE livraria;
+
+-- Catálogo: livros ativos com categoria e lista de autores
+CREATE OR REPLACE VIEW vw_catalogo AS
+SELECT  l.id,
+        l.isbn,
+        l.titulo,
+        c.nome AS categoria,
+        GROUP_CONCAT(a.nome ORDER BY a.nome SEPARATOR ', ') AS autores,
+        l.preco,
+        l.estoque
+FROM livros l
+JOIN categorias c           ON c.id = l.categoria_id
+LEFT JOIN livros_autores la ON la.livro_id = l.id
+LEFT JOIN autores a         ON a.id = la.autor_id
+WHERE l.ativo = TRUE
+GROUP BY l.id, l.isbn, l.titulo, c.nome, l.preco, l.estoque;
+
+-- Resumo de pedidos: cliente, quantidade de itens e total
+CREATE OR REPLACE VIEW vw_pedidos_resumo AS
+SELECT  p.id AS pedido_id,
+        p.data_pedido,
+        p.status,
+        cl.nome AS cliente,
+        COALESCE(SUM(i.quantidade), 0) AS qtd_itens,
+        p.total
+FROM pedidos p
+JOIN clientes cl         ON cl.id = p.cliente_id
+LEFT JOIN itens_pedido i ON i.pedido_id = p.id
+GROUP BY p.id, p.data_pedido, p.status, cl.nome, p.total;
+
+-- Ranking de livros mais vendidos (somente pedidos pagos)
+CREATE OR REPLACE VIEW vw_ranking_livros AS
+SELECT  l.id AS livro_id,
+        l.titulo,
+        SUM(i.quantidade)                    AS unidades_vendidas,
+        SUM(i.quantidade * i.preco_unitario) AS receita_bruta,
+        RANK() OVER (ORDER BY SUM(i.quantidade) DESC) AS posicao
+FROM itens_pedido i
+JOIN pedidos p ON p.id = i.pedido_id AND p.status = 'PAGO'
+JOIN livros  l ON l.id = i.livro_id
+GROUP BY l.id, l.titulo;
+
+-- Clientes VIP: gasto acumulado >= R$ 200 em pedidos pagos
+CREATE OR REPLACE VIEW vw_clientes_vip AS
+SELECT  cl.id AS cliente_id,
+        cl.nome,
+        cl.cidade,
+        COUNT(p.id)  AS pedidos_pagos,
+        SUM(p.total) AS total_gasto
+FROM clientes cl
+JOIN pedidos p ON p.cliente_id = cl.id AND p.status = 'PAGO'
+GROUP BY cl.id, cl.nome, cl.cidade
+HAVING SUM(p.total) >= 200;
+
+
+-- ---------------------------------------------------------------------
+-- ETAPA 4 - FUNÇÕES E PROCEDURES - original 04_functions_procedures.sql
+-- ---------------------------------------------------------------------
+-- =====================================================================
+-- Autor: William Nunes Brandão | 04_functions_procedures.sql
+-- Funções e Procedimentos Armazenados (com controle de transação)
+-- =====================================================================
+USE livraria;
+
+DELIMITER $$
+
+-- fn_total_pedido: soma dos itens de um pedido
+DROP FUNCTION IF EXISTS fn_total_pedido $$
+CREATE FUNCTION fn_total_pedido(p_pedido_id INT UNSIGNED)
+RETURNS DECIMAL(12,2)
+READS SQL DATA
+BEGIN
+    DECLARE v_total DECIMAL(12,2);
+    SELECT COALESCE(SUM(quantidade * preco_unitario), 0)
+      INTO v_total
+      FROM itens_pedido
+     WHERE pedido_id = p_pedido_id;
+    RETURN v_total;
+END $$
+
+-- fn_desconto_cliente: % de desconto conforme histórico de compras pagas
+--   >= R$ 500 -> 10% | >= R$ 200 -> 5% | senão 0%
+DROP FUNCTION IF EXISTS fn_desconto_cliente $$
+CREATE FUNCTION fn_desconto_cliente(p_cliente_id INT UNSIGNED)
+RETURNS DECIMAL(5,2)
+READS SQL DATA
+BEGIN
+    DECLARE v_gasto DECIMAL(12,2);
+    SELECT COALESCE(SUM(total), 0)
+      INTO v_gasto
+      FROM pedidos
+     WHERE cliente_id = p_cliente_id AND status = 'PAGO';
+
+    RETURN CASE
+             WHEN v_gasto >= 500 THEN 10.00
+             WHEN v_gasto >= 200 THEN  5.00
+             ELSE 0.00
+           END;
+END $$
+
+-- sp_criar_pedido: abre um pedido para um cliente
+DROP PROCEDURE IF EXISTS sp_criar_pedido $$
+CREATE PROCEDURE sp_criar_pedido(IN  p_cliente_id INT UNSIGNED,
+                                 OUT p_pedido_id  INT UNSIGNED)
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM clientes WHERE id = p_cliente_id) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Cliente inexistente.';
+    END IF;
+
+    INSERT INTO pedidos (cliente_id) VALUES (p_cliente_id);
+    SET p_pedido_id = LAST_INSERT_ID();
+END $$
+
+-- sp_adicionar_item: adiciona um livro ao pedido dentro de uma TRANSAÇÃO.
+-- Bloqueia a linha do livro (FOR UPDATE) para evitar venda concorrente do
+-- mesmo exemplar. O trigger baixa o estoque e recalcula o total.
+DROP PROCEDURE IF EXISTS sp_adicionar_item $$
+CREATE PROCEDURE sp_adicionar_item(IN p_pedido_id INT UNSIGNED,
+                                   IN p_livro_id  INT UNSIGNED,
+                                   IN p_qtd       INT)
+BEGIN
+    DECLARE v_pedidos INT DEFAULT 0;
+    DECLARE v_preco   DECIMAL(10,2);
+    DECLARE v_estoque INT;
+    DECLARE v_ativo   BOOLEAN;
+
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        ROLLBACK;
+        RESIGNAL;
+    END;
+
+    START TRANSACTION;
+
+    SELECT COUNT(*) INTO v_pedidos
+      FROM pedidos
+     WHERE id = p_pedido_id AND status = 'ABERTO'
+       FOR UPDATE;
+
+    IF v_pedidos = 0 THEN
+        SIGNAL SQLSTATE '45000'
+           SET MESSAGE_TEXT = 'Pedido inexistente ou não está ABERTO.';
+    END IF;
+
+    SELECT preco, estoque, ativo
+      INTO v_preco, v_estoque, v_ativo
+      FROM livros
+     WHERE id = p_livro_id
+       FOR UPDATE;
+
+    IF v_preco IS NULL OR v_ativo = FALSE THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Livro inexistente ou inativo.';
+    END IF;
+
+    IF v_estoque < p_qtd THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Estoque insuficiente.';
+    END IF;
+
+    INSERT INTO itens_pedido (pedido_id, livro_id, quantidade, preco_unitario)
+    VALUES (p_pedido_id, p_livro_id, p_qtd, v_preco);
+
+    COMMIT;
+END $$
+
+-- sp_pagar_pedido: aplica desconto do cliente e marca como PAGO (transação)
+DROP PROCEDURE IF EXISTS sp_pagar_pedido $$
+CREATE PROCEDURE sp_pagar_pedido(IN p_pedido_id INT UNSIGNED)
+BEGIN
+    DECLARE v_cliente  INT UNSIGNED;
+    DECLARE v_total    DECIMAL(12,2);
+    DECLARE v_desconto DECIMAL(5,2);
+
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        ROLLBACK;
+        RESIGNAL;
+    END;
+
+    START TRANSACTION;
+
+    SELECT cliente_id, total
+      INTO v_cliente, v_total
+      FROM pedidos
+     WHERE id = p_pedido_id AND status = 'ABERTO'
+       FOR UPDATE;
+
+    IF v_cliente IS NULL THEN
+        SIGNAL SQLSTATE '45000'
+           SET MESSAGE_TEXT = 'Pedido inexistente ou não está ABERTO.';
+    END IF;
+
+    IF v_total <= 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Pedido sem itens.';
+    END IF;
+
+    SET v_desconto = fn_desconto_cliente(v_cliente);
+
+    UPDATE pedidos
+       SET total  = ROUND(v_total * (1 - v_desconto / 100), 2),
+           status = 'PAGO'
+     WHERE id = p_pedido_id;
+
+    COMMIT;
+END $$
+
+-- sp_cancelar_pedido: cancela o pedido (o trigger devolve o estoque)
+DROP PROCEDURE IF EXISTS sp_cancelar_pedido $$
+CREATE PROCEDURE sp_cancelar_pedido(IN p_pedido_id INT UNSIGNED)
+BEGIN
+    DECLARE v_qtd INT DEFAULT 0;
+
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        ROLLBACK;
+        RESIGNAL;
+    END;
+
+    START TRANSACTION;
+
+    SELECT COUNT(*) INTO v_qtd
+      FROM pedidos
+     WHERE id = p_pedido_id AND status <> 'CANCELADO'
+       FOR UPDATE;
+
+    IF v_qtd = 0 THEN
+        SIGNAL SQLSTATE '45000'
+           SET MESSAGE_TEXT = 'Pedido inexistente ou já cancelado.';
+    END IF;
+
+    UPDATE pedidos SET status = 'CANCELADO' WHERE id = p_pedido_id;
+
+    COMMIT;
+END $$
+
+DELIMITER ;
+
+
+-- ---------------------------------------------------------------------
+-- ETAPA 5 - TRIGGERS - original 05_triggers.sql
+-- ---------------------------------------------------------------------
+-- =====================================================================
+-- Autor: William Nunes Brandão | 05_triggers.sql - Gatilhos (Triggers)
+-- =====================================================================
+USE livraria;
+
+DELIMITER $$
+
+-- 1) Antes de inserir item: garante estoque suficiente (defesa em profundidade)
+DROP TRIGGER IF EXISTS trg_itens_before_insert $$
+CREATE TRIGGER trg_itens_before_insert
+BEFORE INSERT ON itens_pedido
+FOR EACH ROW
+BEGIN
+    DECLARE v_estoque INT;
+    SELECT estoque INTO v_estoque FROM livros WHERE id = NEW.livro_id;
+
+    IF v_estoque IS NULL OR v_estoque < NEW.quantidade THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Estoque insuficiente para o item.';
+    END IF;
+END $$
+
+-- 2) Depois de inserir item: baixa o estoque e recalcula o total do pedido
+DROP TRIGGER IF EXISTS trg_itens_after_insert $$
+CREATE TRIGGER trg_itens_after_insert
+AFTER INSERT ON itens_pedido
+FOR EACH ROW
+BEGIN
+    UPDATE livros
+       SET estoque = estoque - NEW.quantidade
+     WHERE id = NEW.livro_id;
+
+    UPDATE pedidos
+       SET total = fn_total_pedido(NEW.pedido_id)
+     WHERE id = NEW.pedido_id;
+END $$
+
+-- 3) Antes de atualizar pedido: bloqueia transições de status inválidas
+DROP TRIGGER IF EXISTS trg_pedidos_before_update $$
+CREATE TRIGGER trg_pedidos_before_update
+BEFORE UPDATE ON pedidos
+FOR EACH ROW
+BEGIN
+    IF OLD.status = 'CANCELADO' AND NEW.status <> 'CANCELADO' THEN
+        SIGNAL SQLSTATE '45000'
+           SET MESSAGE_TEXT = 'Pedido cancelado não pode ser reaberto.';
+    END IF;
+
+    IF OLD.status = 'PAGO' AND NEW.status = 'ABERTO' THEN
+        SIGNAL SQLSTATE '45000'
+           SET MESSAGE_TEXT = 'Pedido pago não pode voltar para ABERTO.';
+    END IF;
+END $$
+
+-- 4) Depois de atualizar pedido: se foi cancelado, devolve os itens ao estoque
+DROP TRIGGER IF EXISTS trg_pedidos_after_update $$
+CREATE TRIGGER trg_pedidos_after_update
+AFTER UPDATE ON pedidos
+FOR EACH ROW
+BEGIN
+    IF OLD.status <> 'CANCELADO' AND NEW.status = 'CANCELADO' THEN
+        UPDATE livros l
+        JOIN itens_pedido i ON i.livro_id = l.id
+           SET l.estoque = l.estoque + i.quantidade
+         WHERE i.pedido_id = NEW.id;
+    END IF;
+END $$
+
+-- 5) Auditoria: registra mudanças de estoque e de preço
+DROP TRIGGER IF EXISTS trg_livros_after_update $$
+CREATE TRIGGER trg_livros_after_update
+AFTER UPDATE ON livros
+FOR EACH ROW
+BEGIN
+    IF OLD.estoque <> NEW.estoque THEN
+        INSERT INTO log_estoque (livro_id, quantidade_anterior, quantidade_nova)
+        VALUES (NEW.id, OLD.estoque, NEW.estoque);
+    END IF;
+
+    IF OLD.preco <> NEW.preco THEN
+        INSERT INTO log_precos (livro_id, preco_antigo, preco_novo)
+        VALUES (NEW.id, OLD.preco, NEW.preco);
+    END IF;
+END $$
+
+DELIMITER ;
+
+
+-- ---------------------------------------------------------------------
+-- ETAPA 6 - PEDIDOS DE EXEMPLO via procedures - original 06_dados_pedidos.sql
+-- Exercita triggers + transações + desconto por histórico.
+-- ---------------------------------------------------------------------
+-- =====================================================================
+-- Autor: William Nunes Brandão | 06_dados_pedidos.sql
+-- Pedidos de exemplo criados via procedures (exercita triggers/transações)
+-- =====================================================================
+USE livraria;
+
+CALL sp_criar_pedido(1, @p1);
+CALL sp_adicionar_item(@p1, 1, 2);   -- Clean Code x2
+CALL sp_adicionar_item(@p1, 4, 1);   -- Dom Casmurro
+CALL sp_pagar_pedido(@p1);
+
+CALL sp_criar_pedido(2, @p2);
+CALL sp_adicionar_item(@p2, 6, 3);   -- 1984 x3
+CALL sp_adicionar_item(@p2, 8, 1);   -- Sapiens
+CALL sp_pagar_pedido(@p2);
+
+CALL sp_criar_pedido(1, @p3);
+CALL sp_adicionar_item(@p3, 2, 1);   -- The Pragmatic Programmer
+CALL sp_adicionar_item(@p3, 3, 1);   -- Refactoring
+CALL sp_pagar_pedido(@p3);           -- cliente 1 já tem histórico -> desconto
+
+CALL sp_criar_pedido(3, @p4);
+CALL sp_adicionar_item(@p4, 5, 2);
+CALL sp_adicionar_item(@p4, 7, 1);
+CALL sp_pagar_pedido(@p4);
+
+CALL sp_criar_pedido(4, @p5);
+CALL sp_adicionar_item(@p5, 9, 1);   -- permanece ABERTO
+
+CALL sp_criar_pedido(5, @p6);
+CALL sp_adicionar_item(@p6, 6, 2);
+CALL sp_cancelar_pedido(@p6);        -- estoque devolvido pelo trigger
+
+
+-- ---------------------------------------------------------------------
+-- ETAPA 7 - VERIFICAÇÃO FINAL (só SELECT, não altera nada)
+-- Se tudo rodou certo, você deve ver:
+--  - 9 livros, 6 clientes, 6 pedidos
+--  - Estoque final: Clean Code=18, Pragmatic=14, Refactoring=9, Dom=39,
+--    Hora=23, 1984=27, Memórias=17, Sapiens=21, Startup=11
+--  - Pedido 1 total 299.70 PAGO | Pedido 3 total 294.31 PAGO (com 5% desconto)
+--  - Cliente 1 VIP (gasto 594.01) | Ranking 1º: 1984 com 3 unidades
+-- ---------------------------------------------------------------------
+USE livraria;
+
+SELECT 'Tabelas' AS verificacao, COUNT(*) AS qtd FROM information_schema.tables WHERE table_schema = 'livraria';
+SELECT '--- LIVROS / ESTOQUE FINAL ---' AS verificacao;
+SELECT id, titulo, preco, estoque, ativo FROM livros ORDER BY id;
+
+SELECT '--- PEDIDOS ---' AS verificacao;
+SELECT * FROM vw_pedidos_resumo ORDER BY pedido_id;
+
+SELECT '--- CATÁLOGO ---' AS verificacao;
+SELECT * FROM vw_catalogo ORDER BY id;
+
+SELECT '--- RANKING ---' AS verificacao;
+SELECT * FROM vw_ranking_livros ORDER BY posicao;
+
+SELECT '--- CLIENTES VIP ---' AS verificacao;
+SELECT * FROM vw_clientes_vip;
+
+SELECT '--- LOG ESTOQUE (deve ter registros) ---' AS verificacao;
+SELECT COUNT(*) AS registros_log_estoque FROM log_estoque;
+SELECT '--- LOG PREÇOS (deve estar vazio até mudar um preço) ---' AS verificacao;
+SELECT COUNT(*) AS registros_log_precos FROM log_precos;
+
+SELECT '--- DESCONTO ATUAL POR CLIENTE ---' AS verificacao;
+SELECT id, nome, fn_desconto_cliente(id) AS desconto_percentual FROM clientes ORDER BY id;
