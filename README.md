@@ -1,6 +1,6 @@
 # 📚 Livraria Online — Banco de Dados MySQL + Backend Python
 
-**Autor:** William Nunes Brandão
+**Alunos:** William Nunes Brandão e Wenderson thiago frazão silveira 
 **Curso:** Sistemas de Informação — Centro Universitário Santa Terezinha (CEST)
 **Atividade:** 1ª Avaliação – 2º Ciclo (TDE) — Banco de Dados Avançados
 
