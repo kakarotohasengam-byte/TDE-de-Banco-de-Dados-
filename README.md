@@ -1,7 +1,9 @@
 # 📚 Livraria Online — Banco de Dados MySQL + Backend Python
 
 **Alunos:** William Nunes Brandão e Wenderson thiago frazão silveira 
+
 **Curso:** Sistemas de Informação — Centro Universitário Santa Terezinha (CEST)
+
 **Atividade:** 1ª Avaliação – 2º Ciclo (TDE) — Banco de Dados Avançados
 
 Projeto de um banco de dados relacional em **MySQL 8** conectado a um backend em **Python**,
