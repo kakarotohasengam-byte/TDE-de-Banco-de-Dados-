@@ -1,6 +1,6 @@
 -- =====================================================================
 -- Projeto : Livraria Online - Banco de Dados COMPLETO (arquivo único)
--- Autor original : William Nunes Brandão
+-- Alunos: William Nunes Brandão e Wenderson Thiago Frazão Silveira 
 -- Curso   : Sistemas de Informação - CEST
 -- Arquivo : livraria_completo.sql
 -- Conteúdo: 01_schema + 02_seed + 03_views + 04_functions_procedures
