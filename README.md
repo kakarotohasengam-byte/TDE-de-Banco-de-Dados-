@@ -1,1 +1,0 @@
-# TDE-de-Banco-de-Dados-
